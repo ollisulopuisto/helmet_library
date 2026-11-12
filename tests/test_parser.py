@@ -162,3 +162,41 @@ def test_page_error_falls_back_to_other_messages() -> None:
     assert parser.page_error(page) == "Invalid login"
     assert parser.page_error('<div class="alert alert-info">Under maintenance</div>') == "Under maintenance"
     assert parser.page_error("<p>Nothing</p>") is None
+
+
+def _available_hold_page(alert: str) -> str:
+    return (
+        '<table><tr class="myresearch-row result"><td><h3 class="record-title">Hiljainen helvetti</h3></td>'
+        '<td><div class="holds-status-information">'
+        '<div class="pickup-location-container"><strong>Pickup Location:</strong> Herttoniemi</div>'
+        f'<div class="alert alert-success">{alert}</div></div></td></tr></table>'
+    )
+
+
+def test_hold_shelf_number_is_read_from_either_label() -> None:
+    # The page is fetched in English, where the shelf is "Pickup number" on one page and "Hold shelf" on another.
+    for alert in (
+        "Available for Pickup Until 20.11.2026<br><strong>Pickup number:</strong> 67",
+        "Available for Pickup Until 20.11.2026<br><strong>Hold shelf:</strong> 67",
+        "Available for Pickup Until 20.11.2026 Hold shelf: 67",
+    ):
+        (hold,) = parser.parse_holds(_available_hold_page(alert))
+
+        assert hold.pickup_by == date(2026, 11, 20), alert
+        assert hold.pickup_number == "67", alert
+
+
+def test_hold_shelf_number_is_read_without_a_last_pickup_day() -> None:
+    # A hold the page gives no last pickup day for still shows its shelf.
+    (hold,) = parser.parse_holds(_available_hold_page("Available for Pickup<br><strong>Pickup number:</strong> 67"))
+
+    assert hold.status is HoldStatus.AVAILABLE
+    assert hold.pickup_by is None
+    assert hold.pickup_number == "67"
+
+
+def test_hold_without_shelf_number_has_none() -> None:
+    (hold,) = parser.parse_holds(_available_hold_page("Available for Pickup Until 20.11.2026"))
+
+    assert hold.status is HoldStatus.AVAILABLE
+    assert hold.pickup_number is None

@@ -20,7 +20,8 @@ DATE = re.compile(r"(\d{1,2})\.(\d{1,2})\.(\d{4})")
 RENEWALS_REMAINING = re.compile(r"Renewals remaining:\s*(\d+)", re.IGNORECASE)
 RENEWED_OF = re.compile(r"Renewed\s+(\d+)\s*/\s*(\d+)", re.IGNORECASE)
 QUEUE_POSITION = re.compile(r"Queue Position:\s*(\d+)", re.IGNORECASE)
-PICKUP_NUMBER = re.compile(r"Pickup number:\s*(\S+)", re.IGNORECASE)
+# The shelf the hold waits on. Pages are fetched in English, and label it "Pickup number" or "Hold shelf".
+PICKUP_NUMBER = re.compile(r"(?:Pickup number|Hold shelf):\s*(\S+)", re.IGNORECASE)
 EXPIRES = re.compile(r"Expires:\s*(\d{1,2}\.\d{1,2}\.\d{4})", re.IGNORECASE)
 CHECKED_OUT = re.compile(r"Checked Out:\s*(\d{1,2}\.\d{1,2}\.\d{4})", re.IGNORECASE)
 RENEW_SUCCESS = "renewal successful"

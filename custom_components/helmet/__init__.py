@@ -59,7 +59,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: HelmetConfigEntry) -> bo
         _LOGGER.warning("Couldn't read the card of %s yet, trying again in a while: %s", entry.title, err)
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    entry.async_on_unload(entry.add_update_listener(async_reload_entry))
     return True
+
+
+async def async_reload_entry(hass: HomeAssistant, entry: HelmetConfigEntry) -> None:
+    """Reloads the library card when its options change."""
+    await hass.config_entries.async_reload(entry.entry_id)
 
 
 async def _async_migrate_unique_ids(hass: HomeAssistant, entry: HelmetConfigEntry) -> None:

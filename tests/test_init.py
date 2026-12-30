@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 from zoneinfo import ZoneInfo
 
@@ -12,10 +12,11 @@ from homeassistant import config_entries
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 
-from custom_components.helmet.api import HelmetAuthError, HelmetError
+from custom_components.helmet.api import HelmetAccountLocked, HelmetAuthError, HelmetError, HelmetLoginRefused
 from custom_components.helmet.const import CONF_CARD_NUMBER, CONF_NAME, CONF_PIN, CONF_RENEW_WITHIN_DAYS, DOMAIN
 from custom_components.helmet.parser import Account, Hold, HoldStatus, Loan
 
@@ -170,12 +171,30 @@ async def test_wrong_pin_starts_reauth(hass: HomeAssistant) -> None:
     assert [flow["context"]["source"] for flow in flows] == ["reauth"]
 
 
-async def test_library_down_retries(hass: HomeAssistant) -> None:
+async def test_library_down_sets_the_card_up_and_tries_again(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    """The card is set up with its entities unavailable, and read again in 15 minutes, then 30, not every minute."""
     card = entry()
     card.add_to_hass(hass)
-    with patch("custom_components.helmet.api.HelmetClient.account", AsyncMock(side_effect=HelmetError("down"))):
-        await hass.config_entries.async_setup(card.entry_id)
-    assert card.state is ConfigEntryState.SETUP_RETRY
+    account = AsyncMock(side_effect=[HelmetError("down"), HelmetError("down"), ACCOUNT])
+    with patch("custom_components.helmet.api.HelmetClient.account", account):
+        assert await hass.config_entries.async_setup(card.entry_id)
+        await hass.async_block_till_done()
+        assert card.state is ConfigEntryState.LOADED
+        assert hass.states.get("sensor.helmet_liisa_loans").state == "unavailable"
+        assert hass.states.get("calendar.helmet_liisa_due_dates").state == "unavailable"
+
+        # Read again in 15 minutes, and after a second failure in 30.
+        for minutes, reads in ((14, 1), (1, 2), (29, 2), (1, 3)):
+            freezer.tick(timedelta(minutes=minutes))
+            async_fire_time_changed(hass)
+            await hass.async_block_till_done()
+            assert account.await_count == reads
+
+    assert account.await_count == 3
+    assert hass.states.get("sensor.helmet_liisa_loans").state == "3"
+    assert card.runtime_data.update_interval == timedelta(hours=1)
 
 
 async def test_reauth_updates_pin(hass: HomeAssistant, login: AsyncMock, account: AsyncMock) -> None:
@@ -232,3 +251,99 @@ async def test_renamed_button_keeps_its_entity(hass: HomeAssistant, account: Asy
     assert registry.async_get(old.entity_id).unique_id == "12345678_renew_due_soon"
     assert hass.states.get("button.helmet_liisa_renew_all_loans") is not None
     assert hass.states.get("button.helmet_liisa_renew_loans_due_soon") is None
+
+
+def reauth_flows(hass: HomeAssistant) -> list:
+    return [flow for flow in hass.config_entries.flow.async_progress() if flow["context"]["source"] == "reauth"]
+
+
+async def test_login_refused_without_a_reason_asks_for_the_pin_only_when_it_goes_on(hass: HomeAssistant) -> None:
+    """A passing refusal leaves the PIN be; only three in a row ask for it."""
+    card = entry()
+    card.add_to_hass(hass)
+    answers: list = [ACCOUNT, HelmetLoginRefused("no"), HelmetLoginRefused("no"), ACCOUNT]
+    answers += [HelmetLoginRefused("no")] * 3
+    with patch("custom_components.helmet.api.HelmetClient.account", AsyncMock(side_effect=answers)):
+        assert await hass.config_entries.async_setup(card.entry_id)
+        coordinator = card.runtime_data
+        for _ in range(3):
+            await coordinator.async_refresh()
+        # Two refusals, and then the login worked again: no PIN asked.
+        assert coordinator.last_update_success
+        await coordinator.async_refresh()
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+        assert reauth_flows(hass) == []
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+
+    assert len(reauth_flows(hass)) == 1
+
+
+async def test_refusals_count_over_reloads(hass: HomeAssistant) -> None:
+    card = entry()
+    card.add_to_hass(hass)
+    with patch("custom_components.helmet.api.HelmetClient.account", AsyncMock(side_effect=HelmetLoginRefused("no"))):
+        assert await hass.config_entries.async_setup(card.entry_id)
+        assert card.state is ConfigEntryState.LOADED
+        for _ in range(2):
+            await hass.config_entries.async_reload(card.entry_id)
+        await hass.async_block_till_done()
+
+    assert card.state is ConfigEntryState.SETUP_ERROR
+    assert len(reauth_flows(hass)) == 1
+
+
+async def test_only_refusals_one_after_another_ask_for_the_pin(hass: HomeAssistant) -> None:
+    card = entry()
+    card.add_to_hass(hass)
+    refused = HelmetLoginRefused("no")
+    answers = [ACCOUNT, refused, refused, HelmetError("maintenance"), refused, refused]
+    with patch("custom_components.helmet.api.HelmetClient.account", AsyncMock(side_effect=answers)):
+        assert await hass.config_entries.async_setup(card.entry_id)
+        for _ in range(5):
+            await card.runtime_data.async_refresh()
+        await hass.async_block_till_done()
+
+    assert reauth_flows(hass) == []
+
+
+async def test_no_login_while_the_pin_is_asked_for(hass: HomeAssistant) -> None:
+    """Neither the button nor an automation tries the refused PIN again."""
+    card = entry()
+    card.add_to_hass(hass)
+    account = AsyncMock(side_effect=[ACCOUNT, HelmetAuthError("Invalid login")])
+    with patch("custom_components.helmet.api.HelmetClient.account", account):
+        assert await hass.config_entries.async_setup(card.entry_id)
+        await card.runtime_data.async_refresh()
+        await hass.async_block_till_done()
+        assert len(reauth_flows(hass)) == 1
+
+        for _ in range(2):
+            with pytest.raises(HomeAssistantError) as raised:
+                await hass.services.async_call(DOMAIN, "renew_loans", {"config_entry_id": card.entry_id}, blocking=True)
+            assert raised.value.translation_key == "invalid_auth"
+
+    assert account.await_count == 2
+    assert len(reauth_flows(hass)) == 1
+
+
+async def test_locked_card_when_adding(hass: HomeAssistant) -> None:
+    with patch("custom_components.helmet.api.HelmetClient.login", AsyncMock(side_effect=HelmetAccountLocked("locked"))):
+        result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_NAME: "Liisa", CONF_CARD_NUMBER: "12345678", CONF_PIN: "0000"}
+        )
+    assert result["errors"] == {"base": "account_locked"}
+
+
+async def test_removing_a_card_forgets_its_refusals(hass: HomeAssistant) -> None:
+    card = entry()
+    card.add_to_hass(hass)
+    with patch("custom_components.helmet.api.HelmetClient.account", AsyncMock(side_effect=HelmetLoginRefused("no"))):
+        assert await hass.config_entries.async_setup(card.entry_id)
+    assert hass.data[DOMAIN]["login_refusals"] == {card.entry_id: 1}
+
+    await hass.config_entries.async_remove(card.entry_id)
+
+    assert hass.data[DOMAIN]["login_refusals"] == {}

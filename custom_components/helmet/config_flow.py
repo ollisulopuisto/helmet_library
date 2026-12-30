@@ -19,7 +19,7 @@ from homeassistant.helpers.selector import (
 )
 
 from . import create_client
-from .api import HelmetAuthError, HelmetError
+from .api import HelmetAccountLocked, HelmetAuthError, HelmetError
 from .const import (
     CONF_CARD_NUMBER,
     CONF_NAME,
@@ -111,6 +111,8 @@ class HelmetConfigFlow(ConfigFlow, domain=DOMAIN):
         client = create_client(self.hass, card_number, pin)
         try:
             await client.login()
+        except HelmetAccountLocked:
+            return "account_locked"
         except HelmetAuthError:
             return "invalid_auth"
         except HelmetError as err:

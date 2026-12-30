@@ -84,6 +84,8 @@ class HelmetCalendar(HelmetEntity, CalendarEntity):
         super().__init__(coordinator, "calendar")
 
     def _events(self) -> list[CalendarEvent]:
+        if self.coordinator.data is None:
+            return []
         return events(self.coordinator.data, self.hass.config.language)
 
     @property

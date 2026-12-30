@@ -23,7 +23,8 @@
     },
     "error": {
       "invalid_auth": "The library didn't accept the card number and PIN.",
-      "cannot_connect": "Couldn't reach the Helmet web library. Try again later."
+      "cannot_connect": "Couldn't reach the Helmet web library. Try again later.",
+      "account_locked": "The library has locked the card. Contact the library's customer service, and then try again."
     },
     "abort": {
       "already_configured": "This card has been added already.",

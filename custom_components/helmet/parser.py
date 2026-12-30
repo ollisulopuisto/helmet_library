@@ -26,7 +26,14 @@ CHECKED_OUT = re.compile(r"Checked Out:\s*(\d{1,2}\.\d{1,2}\.\d{4})", re.IGNOREC
 RENEW_SUCCESS = "renewal successful"
 RENEW_FAIL = "could not be renewed"
 LISTED_COUNT = re.compile(r"Checked Out Items\s*\((\d+)\)", re.IGNORECASE)
-INVALID_LOGIN = re.compile(r"invalid|incorrect|wrong|virheellinen|väärä", re.IGNORECASE)
+# Only phrases about the card number or PIN: a message such as "Something went wrong" is no sign of a wrong PIN.
+INVALID_LOGIN = re.compile(
+    r"invalid (patron )?login|credentials do not match|(incorrect|wrong|invalid) (card|password|pin|username)"
+    r"|virheellinen (kirjautuminen|tunnus|salasana|pin)|väärä (tunnus|salasana|pin|kirjastokortti)",
+    re.IGNORECASE,
+)
+# "Your account is locked. Contact library customer service."
+ACCOUNT_LOCKED = re.compile(r"account is locked|lukittu", re.IGNORECASE)
 
 
 class HoldStatus(StrEnum):
@@ -154,22 +161,32 @@ def is_login_page(page: str) -> bool:
     return soup.find("input", attrs={"type": "password"}) is not None
 
 
-def page_error(page: str) -> str | None:
-    """The error message a page shows, if any."""
+def page_alerts(page: str) -> list[str]:
+    """The messages a page shows, its errors first, then the others, such as of a maintenance break."""
     soup = BeautifulSoup(page, "html.parser")
-    for alert in soup.select(".alert-danger, .flash-message.alert-danger, .alert.alert-error"):
-        text = alert.get_text(" ", strip=True)
-        if text:
-            return text
-    return None
+    messages: list[str] = []
+    for selector in (".alert-danger, .alert.alert-error", ".alert, .flash-message"):
+        for alert in soup.select(selector):
+            text = alert.get_text(" ", strip=True)
+            if text and text not in messages:
+                messages.append(text)
+    return messages
+
+
+def page_error(page: str) -> str | None:
+    """The first message a page shows, if any."""
+    messages = page_alerts(page)
+    return messages[0] if messages else None
 
 
 def is_invalid_login(message: str | None) -> bool:
     """Tells whether a login error means a wrong card number or PIN, rather than a fault in the service."""
-    if not message or "csrf" in message.lower():
-        # A form that had gone stale says "invalid" too, but the card is fine.
-        return False
-    return INVALID_LOGIN.search(message) is not None
+    return bool(message) and INVALID_LOGIN.search(message) is not None
+
+
+def is_account_locked(message: str | None) -> bool:
+    """Tells whether a login error says that the library has locked the card, which logging in again won't open."""
+    return bool(message) and ACCOUNT_LOCKED.search(message) is not None
 
 
 def parse_loans(page: str) -> list[Loan]:

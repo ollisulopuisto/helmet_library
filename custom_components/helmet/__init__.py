@@ -6,9 +6,12 @@ member, each with its own card number and PIN.
 
 from __future__ import annotations
 
+import logging
+
 import aiohttp
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
@@ -16,9 +19,11 @@ from homeassistant.helpers.typing import ConfigType
 
 from .api import HelmetClient
 from .const import CONF_CARD_NUMBER, CONF_PIN, DOMAIN
-from .coordinator import HelmetConfigEntry, HelmetCoordinator
+from .coordinator import REFUSALS, HelmetConfigEntry, HelmetCoordinator
 from .library_time import async_load_time_zone
 from .services import async_setup_services
+
+_LOGGER = logging.getLogger(__name__)
 
 PLATFORMS: list[Platform] = [Platform.BINARY_SENSOR, Platform.BUTTON, Platform.CALENDAR, Platform.SENSOR]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -45,7 +50,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: HelmetConfigEntry) -> bo
     await _async_migrate_unique_ids(hass, entry)
     client = create_client(hass, entry.data[CONF_CARD_NUMBER], entry.data[CONF_PIN])
     coordinator = HelmetCoordinator(hass, entry, client)
-    await coordinator.async_config_entry_first_refresh()
+    try:
+        await coordinator.async_config_entry_first_refresh()
+    except ConfigEntryNotReady as err:
+        # The card is set up anyway, its entities unavailable until a read works. Left to Home Assistant,
+        # the setup would be tried again every minute or so, logging in each time, for as long as the library
+        # is down. A wrong PIN still stops the setup and asks for the PIN.
+        _LOGGER.warning("Couldn't read the card of %s yet, trying again in a while: %s", entry.title, err)
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
@@ -65,6 +76,11 @@ async def _async_migrate_unique_ids(hass: HomeAssistant, entry: HelmetConfigEntr
         return None
 
     await er.async_migrate_entries(hass, entry.entry_id, migrate)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: HelmetConfigEntry) -> None:
+    """Forgets a removed card's count of refused logins."""
+    hass.data.get(DOMAIN, {}).get(REFUSALS, {}).pop(entry.entry_id, None)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: HelmetConfigEntry) -> bool:

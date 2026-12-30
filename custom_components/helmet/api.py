@@ -47,6 +47,14 @@ class HelmetAuthError(HelmetError):
     """The library didn't accept the card number and PIN."""
 
 
+class HelmetAccountLocked(HelmetAuthError):
+    """The library has locked the card; logging in again won't open it."""
+
+
+class HelmetLoginRefused(HelmetError):
+    """The library showed the login form again without saying why, which a wrong PIN might be."""
+
+
 @dataclass(frozen=True)
 class RenewOutcome:
     """What happened to one loan that was renewed."""
@@ -82,10 +90,18 @@ class HelmetClient:
         fields = {**form.fields, "username": self._card_number, "password": self._pin}
         page = await self._post(form.action, fields)
         if parser.is_login_page(page):
-            message = parser.page_error(page)
-            if message is None or parser.is_invalid_login(message):
-                # Finna shows the form again without a message when it refuses the login outright.
-                raise HelmetAuthError(message or "The library didn't accept the card number and PIN")
+            messages = parser.page_alerts(page)
+            # A wrong card number or PIN is told in so many words ("Invalid login -- please try again.").
+            # The form shown again for any other reason, or without a reason, is no sign of a wrong PIN:
+            # a maintenance break or a passing fault in the web library does that too.
+            if locked := next((text for text in messages if parser.is_account_locked(text)), None):
+                raise HelmetAccountLocked(locked)
+            if wrong := next((text for text in messages if parser.is_invalid_login(text)), None):
+                raise HelmetAuthError(wrong)
+            message = messages[0] if messages else None
+            if message is None:
+                _LOGGER.warning("The library showed the login form again without saying why")
+                raise HelmetLoginRefused("The library showed the login form again without saying why")
             raise HelmetError(f"The library refused the login: {message}")
         self._logged_in = True
 
@@ -238,9 +254,14 @@ class HelmetClient:
                     raise HelmetError(f"The library answered {response.status}")
                 # Finna answers some refused requests with 4xx and the login form; the caller reads the page.
                 page = await response.text()
-                if response.status == 403 and not parser.is_login_page(page):
-                    # The firewall in front of the web library, rather than the library itself.
-                    raise HelmetError("The web library refused the request (403 Forbidden)")
+                if response.status >= 400 and not parser.is_login_page(page):
+                    # Not a page to read: an empty list of loans read from it would look like no loans.
+                    if response.status == 403:
+                        # The firewall in front of the web library, rather than the library itself.
+                        raise HelmetError("The web library refused the request (403 Forbidden)")
+                    if response.status == 429:
+                        raise HelmetError("The web library asked to slow down (429 Too Many Requests)")
+                    raise HelmetError(f"The library answered {response.status}")
                 return page
         except (aiohttp.ClientError, TimeoutError) as err:
             raise HelmetError(f"Couldn't reach the library: {err}") from err

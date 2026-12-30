@@ -11,7 +11,13 @@ from urllib.parse import urlparse
 import aiohttp
 import pytest
 
-from custom_components.helmet.api import HelmetAuthError, HelmetClient, HelmetError, RenewOutcome
+from custom_components.helmet.api import (
+    HelmetAuthError,
+    HelmetClient,
+    HelmetError,
+    HelmetLoginRefused,
+    RenewOutcome,
+)
 from custom_components.helmet.const import USER_AGENT
 
 from . import fixture
@@ -130,6 +136,44 @@ async def test_library_unavailable_is_not_a_wrong_pin() -> None:
     with pytest.raises(HelmetError) as raised:
         await client(Unavailable()).login()
     assert not isinstance(raised.value, HelmetAuthError)
+
+
+class AnswersLogin(FakeLibrary):
+    """Answers the login with the given page."""
+
+    def __init__(self, page: str) -> None:
+        super().__init__()
+        self.page = page
+
+    def _answer(self, method: str, url: str, kwargs: dict[str, Any]) -> FakeResponse:
+        if method == "POST":
+            return FakeResponse(200, self.page)
+        return super()._answer(method, url, kwargs)
+
+
+async def test_login_form_again_without_a_reason_is_not_a_wrong_pin() -> None:
+    with pytest.raises(HelmetLoginRefused) as raised:
+        await client(AnswersLogin(fixture("login.html"))).login()
+    assert not isinstance(raised.value, HelmetAuthError)
+
+
+async def test_maintenance_break_is_not_a_wrong_pin() -> None:
+    page = fixture("login.html").replace(
+        "<body>",
+        '<body><div class="alert alert-info">Our Library Management System is currently under maintenance.</div>',
+    )
+    with pytest.raises(HelmetError) as raised:
+        await client(AnswersLogin(page)).login()
+    assert not isinstance(raised.value, HelmetAuthError | HelmetLoginRefused)
+    assert "maintenance" in str(raised.value)
+
+
+async def test_locked_card() -> None:
+    page = fixture("login_invalid.html").replace(
+        "Invalid Patron Login", "Your account is locked. Contact library customer service."
+    )
+    with pytest.raises(HelmetAuthError, match="locked"):
+        await client(AnswersLogin(page)).login()
 
 
 async def test_server_error() -> None:

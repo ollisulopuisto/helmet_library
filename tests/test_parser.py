@@ -140,3 +140,22 @@ def test_renew_form() -> None:
     form = parser.renew_form(fixture("loans.html"), "https://helmet.finna.fi/MyResearch/CheckedOut")
     assert form == parser.RenewForm("https://helmet.finna.fi/MyResearch/CheckedOut", "abc")
     assert parser.renew_form(fixture("loans_empty.html"), "https://x") is None
+
+
+def test_login_errors_that_mean_a_wrong_pin() -> None:
+    # What the web library answers a wrong card number and PIN.
+    assert parser.is_invalid_login("Invalid login -- please try again.")
+    assert parser.is_invalid_login("Invalid Patron Login")
+    assert not parser.is_invalid_login("We cannot log you in at this time. Please try again later.")
+    assert not parser.is_invalid_login("The request could not be processed. Please try again.")
+    assert not parser.is_invalid_login("Our Library Management System is currently under maintenance.")
+    assert not parser.is_invalid_login(None)
+    assert parser.is_account_locked("Your account is locked. Contact library customer service.")
+    assert not parser.is_account_locked("Invalid login -- please try again.")
+
+
+def test_page_error_falls_back_to_other_messages() -> None:
+    page = '<div class="alert alert-info">Under maintenance</div><div class="alert alert-danger">Invalid login</div>'
+    assert parser.page_error(page) == "Invalid login"
+    assert parser.page_error('<div class="alert alert-info">Under maintenance</div>') == "Under maintenance"
+    assert parser.page_error("<p>Nothing</p>") is None

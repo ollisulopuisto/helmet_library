@@ -27,6 +27,8 @@ RENEW_SUCCESS = "renewal successful"
 RENEW_FAIL = "could not be renewed"
 LISTED_COUNT = re.compile(r"Checked Out Items\s*\((\d+)\)", re.IGNORECASE)
 INVALID_LOGIN = re.compile(r"invalid|incorrect|wrong|virheellinen|väärä", re.IGNORECASE)
+# "Your account is locked. Contact library customer service."
+ACCOUNT_LOCKED = re.compile(r"account is locked|lukittu", re.IGNORECASE)
 
 
 class HoldStatus(StrEnum):
@@ -155,12 +157,13 @@ def is_login_page(page: str) -> bool:
 
 
 def page_error(page: str) -> str | None:
-    """The error message a page shows, if any."""
+    """The error message a page shows, if any, or else its other message, such as of a maintenance break."""
     soup = BeautifulSoup(page, "html.parser")
-    for alert in soup.select(".alert-danger, .flash-message.alert-danger, .alert.alert-error"):
-        text = alert.get_text(" ", strip=True)
-        if text:
-            return text
+    for selector in (".alert-danger, .flash-message.alert-danger, .alert.alert-error", ".alert, .flash-message"):
+        for alert in soup.select(selector):
+            text = alert.get_text(" ", strip=True)
+            if text:
+                return text
     return None
 
 
@@ -170,6 +173,11 @@ def is_invalid_login(message: str | None) -> bool:
         # A form that had gone stale says "invalid" too, but the card is fine.
         return False
     return INVALID_LOGIN.search(message) is not None
+
+
+def is_account_locked(message: str | None) -> bool:
+    """Tells whether a login error says that the library has locked the card, which logging in again won't open."""
+    return bool(message) and ACCOUNT_LOCKED.search(message) is not None
 
 
 def parse_loans(page: str) -> list[Loan]:

@@ -47,6 +47,10 @@ class HelmetAuthError(HelmetError):
     """The library didn't accept the card number and PIN."""
 
 
+class HelmetLoginRefused(HelmetError):
+    """The library showed the login form again without saying why, which a wrong PIN might be."""
+
+
 @dataclass(frozen=True)
 class RenewOutcome:
     """What happened to one loan that was renewed."""
@@ -83,9 +87,14 @@ class HelmetClient:
         page = await self._post(form.action, fields)
         if parser.is_login_page(page):
             message = parser.page_error(page)
-            if message is None or parser.is_invalid_login(message):
-                # Finna shows the form again without a message when it refuses the login outright.
+            # A wrong card number or PIN is told in so many words ("Invalid login -- please try again.").
+            # The form shown again for any other reason, or without a reason, is no sign of a wrong PIN:
+            # a maintenance break or a passing fault in the web library does that too.
+            if parser.is_invalid_login(message) or parser.is_account_locked(message):
                 raise HelmetAuthError(message or "The library didn't accept the card number and PIN")
+            if message is None:
+                _LOGGER.warning("The library showed the login form again without saying why")
+                raise HelmetLoginRefused("The library showed the login form again without saying why")
             raise HelmetError(f"The library refused the login: {message}")
         self._logged_in = True
 

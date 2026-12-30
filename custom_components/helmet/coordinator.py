@@ -10,13 +10,18 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .api import HelmetAuthError, HelmetClient, HelmetError
+from .api import HelmetAuthError, HelmetClient, HelmetError, HelmetLoginRefused
 from .const import DOMAIN, UPDATE_INTERVAL
 from .parser import Account
 
 _LOGGER = logging.getLogger(__name__)
 
 type HelmetConfigEntry = ConfigEntry[HelmetCoordinator]
+
+# A login the library refuses without saying why is tried again, and only this many in a row ask for the PIN.
+# The library tells a wrong PIN in so many words, but should it ever not, the PIN isn't tried on and on,
+# which could lock the card.
+REFUSALS_BEFORE_REAUTH = 3
 
 
 class HelmetCoordinator(DataUpdateCoordinator[Account]):
@@ -37,9 +42,22 @@ class HelmetCoordinator(DataUpdateCoordinator[Account]):
         self.renew_lock = asyncio.Lock()
 
     async def _async_update_data(self) -> Account:
+        # Counted per card in hass.data, so that the count carries over the retries of setting the card up,
+        # each of which makes a new coordinator.
+        refusals: dict[str, int] = self.hass.data.setdefault(DOMAIN, {}).setdefault("login_refusals", {})
+        entry_id = self.config_entry.entry_id
         try:
-            return await self.client.account()
+            account = await self.client.account()
         except HelmetAuthError as err:
-            raise ConfigEntryAuthFailed("The library didn't accept the card number and PIN") from err
+            refusals.pop(entry_id, None)
+            raise ConfigEntryAuthFailed(f"The library didn't accept the card number and PIN: {err}") from err
+        except HelmetLoginRefused as err:
+            refusals[entry_id] = refusals.get(entry_id, 0) + 1
+            if refusals[entry_id] >= REFUSALS_BEFORE_REAUTH:
+                refusals.pop(entry_id)
+                raise ConfigEntryAuthFailed(f"The library refused the login {REFUSALS_BEFORE_REAUTH} times") from err
+            raise UpdateFailed(str(err)) from err
         except HelmetError as err:
             raise UpdateFailed(str(err)) from err
+        refusals.pop(entry_id, None)
+        return account

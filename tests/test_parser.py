@@ -150,6 +150,9 @@ def test_login_errors_that_mean_a_wrong_pin() -> None:
     assert not parser.is_invalid_login("The request could not be processed. Please try again.")
     assert not parser.is_invalid_login("Our Library Management System is currently under maintenance.")
     assert not parser.is_invalid_login(None)
+    assert parser.is_invalid_login("Credentials do not match! Access denied.")
+    assert not parser.is_invalid_login("Something went wrong. Please try again.")
+    assert not parser.is_invalid_login("Invalid CSRF token")
     assert parser.is_account_locked("Your account is locked. Contact library customer service.")
     assert not parser.is_account_locked("Invalid login -- please try again.")
 

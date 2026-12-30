@@ -12,6 +12,7 @@ import aiohttp
 import pytest
 
 from custom_components.helmet.api import (
+    HelmetAccountLocked,
     HelmetAuthError,
     HelmetClient,
     HelmetError,
@@ -172,8 +173,29 @@ async def test_locked_card() -> None:
     page = fixture("login_invalid.html").replace(
         "Invalid Patron Login", "Your account is locked. Contact library customer service."
     )
-    with pytest.raises(HelmetAuthError, match="locked"):
+    with pytest.raises(HelmetAccountLocked, match="locked"):
         await client(AnswersLogin(page)).login()
+
+
+async def test_wrong_pin_told_below_another_message() -> None:
+    page = fixture("login_invalid.html").replace(
+        "<body>", '<body><div class="alert alert-info">The library is closed on 1 January.</div>'
+    )
+    with pytest.raises(HelmetAuthError, match="Invalid Patron Login"):
+        await client(AnswersLogin(page)).login()
+
+
+async def test_refused_page_is_not_an_empty_list_of_loans() -> None:
+    """A 429 page has no loans on it, and mustn't be read as the card having none."""
+
+    class SlowDown(FakeLibrary):
+        def _answer(self, method: str, url: str, kwargs: dict[str, Any]) -> FakeResponse:
+            if self.logged_in and urlparse(url).path == "/MyResearch/CheckedOut":
+                return FakeResponse(429, "<html><body>Too Many Requests</body></html>")
+            return super()._answer(method, url, kwargs)
+
+    with pytest.raises(HelmetError, match="429"):
+        await client(SlowDown()).account()
 
 
 async def test_server_error() -> None:

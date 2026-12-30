@@ -7,7 +7,7 @@ from datetime import date, timedelta
 from typing import Any
 
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 
 from .api import HelmetAuthError, HelmetError, RenewOutcome
 from .const import DOMAIN, EVENT_LOANS_RENEWED
@@ -68,6 +68,12 @@ async def _async_renew(
 ) -> dict[str, Any]:
     coordinator = entry.runtime_data
     await coordinator.async_refresh()
+    if isinstance(coordinator.last_exception, ConfigEntryAuthFailed):
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="invalid_auth",
+            translation_placeholders={"name": entry.title},
+        )
     if not coordinator.last_update_success:
         raise HomeAssistantError(
             translation_domain=DOMAIN,

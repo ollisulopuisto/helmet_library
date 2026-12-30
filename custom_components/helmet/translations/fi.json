@@ -23,7 +23,8 @@
     },
     "error": {
       "invalid_auth": "Kirjasto ei hyväksynyt kortin numeroa ja PIN-koodia.",
-      "cannot_connect": "Helmet-verkkokirjastoon ei saatu yhteyttä. Yritä myöhemmin uudelleen."
+      "cannot_connect": "Helmet-verkkokirjastoon ei saatu yhteyttä. Yritä myöhemmin uudelleen.",
+      "account_locked": "Kirjasto on lukinnut kortin. Ota yhteyttä kirjaston asiakaspalveluun ja yritä sitten uudelleen."
     },
     "abort": {
       "already_configured": "Tämä kortti on jo lisätty.",

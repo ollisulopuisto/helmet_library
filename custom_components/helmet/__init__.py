@@ -19,7 +19,7 @@ from homeassistant.helpers.typing import ConfigType
 
 from .api import HelmetClient
 from .const import CONF_CARD_NUMBER, CONF_PIN, DOMAIN
-from .coordinator import HelmetConfigEntry, HelmetCoordinator
+from .coordinator import REFUSALS, HelmetConfigEntry, HelmetCoordinator
 from .library_time import async_load_time_zone
 from .services import async_setup_services
 
@@ -76,6 +76,11 @@ async def _async_migrate_unique_ids(hass: HomeAssistant, entry: HelmetConfigEntr
         return None
 
     await er.async_migrate_entries(hass, entry.entry_id, migrate)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: HelmetConfigEntry) -> None:
+    """Forgets a removed card's count of refused logins."""
+    hass.data.get(DOMAIN, {}).get(REFUSALS, {}).pop(entry.entry_id, None)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: HelmetConfigEntry) -> bool:

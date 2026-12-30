@@ -11,7 +11,7 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import HelmetAuthError, HelmetClient, HelmetError, HelmetLoginRefused
-from .const import DOMAIN, UPDATE_INTERVAL
+from .const import DOMAIN, RETRY_INTERVAL, UPDATE_INTERVAL
 from .parser import Account
 
 _LOGGER = logging.getLogger(__name__)
@@ -46,6 +46,9 @@ class HelmetCoordinator(DataUpdateCoordinator[Account]):
         # each of which makes a new coordinator.
         refusals: dict[str, int] = self.hass.data.setdefault(DOMAIN, {}).setdefault("login_refusals", {})
         entry_id = self.config_entry.entry_id
+        # Until the read works, it is tried again sooner than hourly, but not so often as to load the library
+        # while it is down.
+        self.update_interval = RETRY_INTERVAL
         try:
             account = await self.client.account()
         except HelmetAuthError as err:
@@ -60,4 +63,5 @@ class HelmetCoordinator(DataUpdateCoordinator[Account]):
         except HelmetError as err:
             raise UpdateFailed(str(err)) from err
         refusals.pop(entry_id, None)
+        self.update_interval = UPDATE_INTERVAL
         return account

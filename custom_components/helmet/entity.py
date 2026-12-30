@@ -31,3 +31,8 @@ class HelmetEntity(CoordinatorEntity[HelmetCoordinator]):
             entry_type=DeviceEntryType.SERVICE,
             configuration_url=f"{BASE_URL}/MyResearch/Home",
         )
+
+    @property
+    def available(self) -> bool:
+        # A card set up while the library was down has nothing to show until the first read works.
+        return super().available and self.coordinator.data is not None

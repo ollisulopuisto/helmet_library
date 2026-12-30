@@ -29,6 +29,8 @@ DEFAULT_RENEW_WITHIN_DAYS: Final = 3
 MAX_RENEW_WITHIN_DAYS: Final = 14
 
 UPDATE_INTERVAL: Final = timedelta(hours=1)
+# While the library can't be reached, or refuses the login, it is tried again this often.
+RETRY_INTERVAL: Final = timedelta(minutes=15)
 REQUEST_TIMEOUT: Final = 30
 # A loan list longer than this many pages is cut, to keep a broken page from looping.
 MAX_PAGES: Final = 10

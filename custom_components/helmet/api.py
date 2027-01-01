@@ -15,6 +15,7 @@ from datetime import date
 from typing import Any, TypeVar
 
 import aiohttp
+from bs4 import BeautifulSoup
 
 from . import parser
 from .const import (
@@ -216,8 +217,9 @@ class HelmetClient:
             return int(data["total"])
         return None
 
-    async def _account_page(self, path: str, params: dict[str, str] | None = None) -> str:
-        page = await self._get(self._url(path), params)
+    async def _account_page(self, path: str, params: dict[str, str] | None = None) -> BeautifulSoup:
+        """The page's soup: read once, since the caller asks several things of the same page."""
+        page = parser.soup_of(await self._get(self._url(path), params))
         if parser.is_login_page(page):
             raise _SessionEnded
         return page

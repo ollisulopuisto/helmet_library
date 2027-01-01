@@ -108,6 +108,15 @@ class LoginForm:
     fields: dict[str, str]
 
 
+def soup_of(page: str | BeautifulSoup) -> BeautifulSoup:
+    """The page's soup: parsed when it comes as text, used as it is when the caller already has it.
+
+    Reading one page takes several questions of it, and parsing it into soup is the most
+    expensive thing done with it, so a caller that asks two questions parses it once.
+    """
+    return BeautifulSoup(page, "html.parser") if isinstance(page, str) else page
+
+
 def parse_date(text: str | None) -> date | None:
     """Reads the first d.m.yyyy date in the text."""
     if not text:
@@ -122,9 +131,9 @@ def parse_date(text: str | None) -> date | None:
         return None
 
 
-def login_form(page: str, page_url: str, target_hint: str) -> LoginForm | None:
+def login_form(page: str | BeautifulSoup, page_url: str, target_hint: str) -> LoginForm | None:
     """Finds the library card login form, with its hidden fields filled in as the page has them."""
-    soup = BeautifulSoup(page, "html.parser")
+    soup = soup_of(page)
     for form in soup.find_all("form"):
         if not form.find("input", attrs={"name": "password"}):
             continue
@@ -156,15 +165,15 @@ def _login_target(select: Tag, hint: str) -> str:
     return str(options[0]["value"]) if options else ""
 
 
-def is_login_page(page: str) -> bool:
+def is_login_page(page: str | BeautifulSoup) -> bool:
     """Tells whether the page asks to log in, as Finna's account pages do once the session has ended."""
-    soup = BeautifulSoup(page, "html.parser")
+    soup = soup_of(page)
     return soup.find("input", attrs={"type": "password"}) is not None
 
 
-def page_alerts(page: str) -> list[str]:
+def page_alerts(page: str | BeautifulSoup) -> list[str]:
     """The messages a page shows, its errors first, then the others, such as of a maintenance break."""
-    soup = BeautifulSoup(page, "html.parser")
+    soup = soup_of(page)
     messages: list[str] = []
     for selector in (".alert-danger, .alert.alert-error", ".alert, .flash-message"):
         for alert in soup.select(selector):
@@ -174,7 +183,7 @@ def page_alerts(page: str) -> list[str]:
     return messages
 
 
-def page_error(page: str) -> str | None:
+def page_error(page: str | BeautifulSoup) -> str | None:
     """The first message a page shows, if any."""
     messages = page_alerts(page)
     return messages[0] if messages else None
@@ -190,9 +199,9 @@ def is_account_locked(message: str | None) -> bool:
     return bool(message) and ACCOUNT_LOCKED.search(message) is not None
 
 
-def parse_loans(page: str) -> list[Loan]:
+def parse_loans(page: str | BeautifulSoup) -> list[Loan]:
     """Reads the checked out items of a loans page."""
-    soup = BeautifulSoup(page, "html.parser")
+    soup = soup_of(page)
     loans: list[Loan] = []
     for row in soup.select("tr.myresearch-row"):
         title = _title(row)
@@ -200,29 +209,25 @@ def parse_loans(page: str) -> list[Loan]:
             # The table's hidden header row.
             continue
         text = row.get_text(" ", strip=True)
-        due_date = None
-        for strong in row.find_all("strong"):
-            label = strong.get_text(" ", strip=True)
-            if label.lower().startswith("due date"):
-                due_date = parse_date(label)
-                break
+        labels = _bold_labels(row)
         renew_input = row.find("input", attrs={"name": "renewSelectedIDS[]"})
         renew_id = renew_input.get("value") if isinstance(renew_input, Tag) else None
         checkout = CHECKED_OUT.search(text)
         renewed, renew_message, notices = _loan_alerts(row)
+        metadata = row.select_one(".record-core-metadata")
         loans.append(
             Loan(
                 title=title,
-                due_date=due_date,
+                due_date=_due_date(labels),
                 renewals_remaining=_renewals_remaining(text),
                 renew_id=renew_id or None,
-                author=_author(row),
-                format=_format(row),
-                year=_labelled(row, "Year of Publication"),
-                issue=_labelled(row, "Issue"),
-                barcode=_labelled(row, "Barcode"),
+                author=_author(metadata),
+                format=_format(metadata),
+                year=_labelled(labels, "Year of Publication"),
+                issue=_labelled(labels, "Issue"),
+                barcode=_labelled(labels, "Barcode"),
                 checkout_date=parse_date(checkout.group(1)) if checkout else None,
-                borrowing_location=_labelled(row, "Borrowing Location"),
+                borrowing_location=_labelled(labels, "Borrowing Location"),
                 notices=notices,
                 renewed=renewed,
                 renew_message=renew_message,
@@ -251,10 +256,23 @@ def _loan_alerts(row: Tag) -> tuple[bool | None, str | None, tuple[str, ...]]:
     return renewed, message, tuple(notices)
 
 
-def _labelled(row: Tag, label: str) -> str | None:
+def _bold_labels(row: Tag) -> list[tuple[Tag, str]]:
+    """A row's bold labels, each read once, for the fields that are found by their label."""
+    return [(strong, strong.get_text(" ", strip=True)) for strong in row.find_all("strong")]
+
+
+def _due_date(labels: list[tuple[Tag, str]]) -> date | None:
+    """The day the row's due date label names."""
+    for _, label in labels:
+        if label.lower().startswith("due date"):
+            return parse_date(label)
+    return None
+
+
+def _labelled(labels: list[tuple[Tag, str]], label: str) -> str | None:
     """The text after a bold label such as "Borrowing Location:", up to the next line break."""
-    for strong in row.find_all("strong"):
-        if strong.get_text(" ", strip=True).rstrip(":").strip().lower() != label.lower():
+    for strong, text in labels:
+        if text.rstrip(":").strip().lower() != label.lower():
             continue
         parts: list[str] = []
         for sibling in strong.next_siblings:
@@ -266,8 +284,7 @@ def _labelled(row: Tag, label: str) -> str | None:
     return None
 
 
-def _author(row: Tag) -> str | None:
-    metadata = row.select_one(".record-core-metadata")
+def _author(metadata: Tag | None) -> str | None:
     if metadata is None:
         return None
     for link in metadata.find_all("a", href=True):
@@ -276,8 +293,7 @@ def _author(row: Tag) -> str | None:
     return None
 
 
-def _format(row: Tag) -> str | None:
-    metadata = row.select_one(".record-core-metadata")
+def _format(metadata: Tag | None) -> str | None:
     if metadata is None:
         return None
     element = metadata.select_one(".format, [class*='format-']")
@@ -294,9 +310,9 @@ class RenewForm:
     csrf: str
 
 
-def renew_form(page: str, page_url: str) -> RenewForm | None:
+def renew_form(page: str | BeautifulSoup, page_url: str) -> RenewForm | None:
     """The loans page's renewal form, or None when nothing on the page can be renewed."""
-    soup = BeautifulSoup(page, "html.parser")
+    soup = soup_of(page)
     form = soup.find("form", attrs={"id": "renewals"}) or soup.find("form", attrs={"name": "renewals"})
     if not isinstance(form, Tag):
         return None
@@ -305,9 +321,9 @@ def renew_form(page: str, page_url: str) -> RenewForm | None:
     return RenewForm(action, str(csrf.get("value") or "") if isinstance(csrf, Tag) else "")
 
 
-def page_messages(page: str) -> list[str]:
+def page_messages(page: str | BeautifulSoup) -> list[str]:
     """The messages at the top of a page, such as "2 item(s) renewed of total 5 checked out items"."""
-    soup = BeautifulSoup(page, "html.parser")
+    soup = soup_of(page)
     messages = []
     for alert in soup.select(".flash-message, .messages .alert"):
         text = alert.get_text(" ", strip=True)
@@ -324,9 +340,9 @@ def _renewals_remaining(text: str) -> int | None:
     return None
 
 
-def parse_holds(page: str) -> list[Hold]:
+def parse_holds(page: str | BeautifulSoup) -> list[Hold]:
     """Reads the holds of a holds page."""
-    soup = BeautifulSoup(page, "html.parser")
+    soup = soup_of(page)
     holds: list[Hold] = []
     for row in soup.select("tr.myresearch-row"):
         title = _title(row)
@@ -347,7 +363,8 @@ def parse_holds(page: str) -> list[Hold]:
             available_text = available.get_text(" ", strip=True)
             pickup_by = parse_date(available_text)
             # The bold label tells where the value ends, so a shelf such as "A 12" is read whole.
-            pickup_number = _labelled(available, "Pickup number") or _labelled(available, "Hold shelf")
+            shelf_labels = _bold_labels(available)
+            pickup_number = _labelled(shelf_labels, "Pickup number") or _labelled(shelf_labels, "Hold shelf")
             if pickup_number is None and (match := PICKUP_NUMBER.search(available_text)):
                 pickup_number = match.group(1)
         elif "in transit" in text.lower():
@@ -389,17 +406,17 @@ def _title(row: Tag) -> str | None:
     return title or None
 
 
-def listed_loan_count(page: str) -> int | None:
+def listed_loan_count(page: str | BeautifulSoup) -> int | None:
     """The number of loans the loans page says it has in its heading, to check the parser against."""
-    soup = BeautifulSoup(page, "html.parser")
+    soup = soup_of(page)
     heading = soup.select_one("#useraccount-content-heading") or soup
     match = LISTED_COUNT.search(heading.get_text(" ", strip=True))
     return int(match.group(1)) if match else None
 
 
-def has_next_page(page: str, current: int) -> bool:
+def has_next_page(page: str | BeautifulSoup, current: int) -> bool:
     """Tells whether a paged list goes on after the current page."""
-    soup = BeautifulSoup(page, "html.parser")
+    soup = soup_of(page)
     for link in soup.select(".pagination a[href]"):
         query = parse_qs(urlparse(str(link["href"])).query)
         if str(current + 1) in query.get("page", []):

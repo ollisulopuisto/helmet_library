@@ -162,6 +162,11 @@ Versions are _year.month.number_, the number counting that month's releases from
 November 2026 is 2026.11.1, and the next one 2026.11.2. Raising the version in `manifest.json` on `main` releases
 it, once the tests pass.
 
+## Thanks
+
+To [@ollisulopuisto](https://github.com/ollisulopuisto), who found out why the hold shelf number was missing and added
+sorting by shelf ([#9](https://github.com/quenthal/helmet_library/pull/9)), the first contribution from outside.
+
 ## Disclaimer
 
 This is an independent, unofficial project. It is not affiliated with, endorsed, sponsored or supported by Helmet,

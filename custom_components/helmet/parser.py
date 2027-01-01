@@ -346,7 +346,9 @@ def parse_holds(page: str) -> list[Hold]:
             status = HoldStatus.AVAILABLE
             available_text = available.get_text(" ", strip=True)
             pickup_by = parse_date(available_text)
-            if match := PICKUP_NUMBER.search(available_text):
+            # The bold label tells where the value ends, so a shelf such as "A 12" is read whole.
+            pickup_number = _labelled(available, "Pickup number") or _labelled(available, "Hold shelf")
+            if pickup_number is None and (match := PICKUP_NUMBER.search(available_text)):
                 pickup_number = match.group(1)
         elif "in transit" in text.lower():
             status = HoldStatus.IN_TRANSIT

@@ -195,6 +195,14 @@ def test_hold_shelf_number_is_read_without_a_last_pickup_day() -> None:
     assert hold.pickup_number == "67"
 
 
+def test_hold_shelf_of_several_words_is_read_whole() -> None:
+    (hold,) = parser.parse_holds(
+        _available_hold_page("Available for Pickup Until 20.11.2026<br><strong>Hold shelf:</strong> A 12<br>Other text")
+    )
+
+    assert hold.pickup_number == "A 12"
+
+
 def test_hold_without_shelf_number_has_none() -> None:
     (hold,) = parser.parse_holds(_available_hold_page("Available for Pickup Until 20.11.2026"))
 

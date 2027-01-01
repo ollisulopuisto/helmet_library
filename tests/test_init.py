@@ -256,7 +256,8 @@ async def test_holds_sorted_by_shelf_option(hass: HomeAssistant) -> None:
     )
     card = entry()
     card.add_to_hass(hass)
-    with patch("custom_components.helmet.api.HelmetClient.account", AsyncMock(return_value=account_data)):
+    account = AsyncMock(return_value=account_data)
+    with patch("custom_components.helmet.api.HelmetClient.account", account):
         assert await hass.config_entries.async_setup(card.entry_id)
         await hass.async_block_till_done()
 
@@ -275,6 +276,8 @@ async def test_holds_sorted_by_shelf_option(hass: HomeAssistant) -> None:
         ready = hass.states.get("sensor.helmet_liisa_holds_ready_for_pickup")
         assert ready is not None
         assert [h["title"] for h in ready.attributes["holds"]] == ["Title C", "Title A", "Title B", "Title D"]
+        # The card is told of the new option rather than read again, which would log in once more.
+        assert account.await_count == 1
 
 
 def test_available_holds_sorting() -> None:

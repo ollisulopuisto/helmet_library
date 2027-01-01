@@ -59,7 +59,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: HelmetConfigEntry) -> bo
         _LOGGER.warning("Couldn't read the card of %s yet, trying again in a while: %s", entry.title, err)
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    entry.async_on_unload(entry.add_update_listener(async_options_updated))
     return True
+
+
+async def async_options_updated(hass: HomeAssistant, entry: HelmetConfigEntry) -> None:
+    """Tells the entities of a card that its options changed.
+
+    The sensors read the options as they write their state, so telling them is enough. Reloading the card would
+    read it again, which logs in, and twice in a row after a PIN change.
+    """
+    entry.runtime_data.async_update_listeners()
 
 
 async def _async_migrate_unique_ids(hass: HomeAssistant, entry: HelmetConfigEntry) -> None:

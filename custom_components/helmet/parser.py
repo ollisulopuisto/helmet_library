@@ -20,7 +20,8 @@ DATE = re.compile(r"(\d{1,2})\.(\d{1,2})\.(\d{4})")
 RENEWALS_REMAINING = re.compile(r"Renewals remaining:\s*(\d+)", re.IGNORECASE)
 RENEWED_OF = re.compile(r"Renewed\s+(\d+)\s*/\s*(\d+)", re.IGNORECASE)
 QUEUE_POSITION = re.compile(r"Queue Position:\s*(\d+)", re.IGNORECASE)
-PICKUP_NUMBER = re.compile(r"Pickup number:\s*(\S+)", re.IGNORECASE)
+# The shelf the hold waits on. Pages are fetched in English, and label it "Pickup number" or "Hold shelf".
+PICKUP_NUMBER = re.compile(r"(?:Pickup number|Hold shelf):\s*(\S+)", re.IGNORECASE)
 EXPIRES = re.compile(r"Expires:\s*(\d{1,2}\.\d{1,2}\.\d{4})", re.IGNORECASE)
 CHECKED_OUT = re.compile(r"Checked Out:\s*(\d{1,2}\.\d{1,2}\.\d{4})", re.IGNORECASE)
 RENEW_SUCCESS = "renewal successful"
@@ -345,7 +346,9 @@ def parse_holds(page: str) -> list[Hold]:
             status = HoldStatus.AVAILABLE
             available_text = available.get_text(" ", strip=True)
             pickup_by = parse_date(available_text)
-            if match := PICKUP_NUMBER.search(available_text):
+            # The bold label tells where the value ends, so a shelf such as "A 12" is read whole.
+            pickup_number = _labelled(available, "Pickup number") or _labelled(available, "Hold shelf")
+            if pickup_number is None and (match := PICKUP_NUMBER.search(available_text)):
                 pickup_number = match.group(1)
         elif "in transit" in text.lower():
             status = HoldStatus.IN_TRANSIT

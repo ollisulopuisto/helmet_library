@@ -179,9 +179,9 @@ class HelmetClient:
         return outcomes
 
     async def _read_account(self) -> Account:
-        loans = await self._loans()
-        holds = await self._holds()
-        fines = await self._fines_cents()
+        # The loans, the holds and the fees don't depend on each other, and the library answers each
+        # in a round trip of its own: asking for all three at once makes a poll cost one wait, not three.
+        loans, holds, fines = await _at_once(self._loans(), self._holds(), self._fines_cents())
         return Account(loans=loans, holds=holds, fines_cents=fines)
 
     async def _loans(self) -> list[Loan]:
@@ -287,3 +287,16 @@ def _same_item(row: Loan, loan: Loan) -> bool:
 
 class _SessionEnded(Exception):
     """The library asked to log in again."""
+
+
+async def _at_once(*calls: Awaitable[Any]) -> list[Any]:
+    """Runs the calls at the same time, and raises the first failure in the order the calls were given.
+
+    Waiting for all of them before raising keeps a failed read from leaving a request of the same
+    poll in flight, and keeps the error the caller sees the same one as when the calls ran in turn.
+    """
+    results = await asyncio.gather(*calls, return_exceptions=True)
+    for result in results:
+        if isinstance(result, BaseException):
+            raise result
+    return list(results)

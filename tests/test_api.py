@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from contextlib import asynccontextmanager
 from datetime import date
@@ -21,7 +22,7 @@ from custom_components.helmet.api import (
 )
 from custom_components.helmet.const import USER_AGENT
 
-from . import fixture
+from . import count_soup_builds, fixture
 
 CARD = "12345678"
 PIN = "1234"
@@ -331,3 +332,53 @@ async def test_renew_nothing_renewable() -> None:
     library.loan_pages = {"1": fixture("loans_empty.html")}
     assert await client(library).renew() == []
     assert library.renewals == []
+
+
+async def test_reads_each_page_of_the_account_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """One page is parsed into soup once: its loans, its heading and its paging all read the same soup."""
+    library = FakeLibrary()
+    first = fixture("loans.html").replace(
+        "</table>", '</table><ul class="pagination"><li><a href="?page=2">2</a></li></ul>'
+    )
+    library.loan_pages = {"1": first, "2": fixture("loans.html")}
+
+    helmet = client(library)
+    await helmet.login()
+
+    builds = count_soup_builds(monkeypatch)
+    account = await helmet.account()
+
+    assert len(account.loans) == 6
+    # Three pages are read: two of loans and one of holds.
+    assert builds() == 3
+
+
+class WaitingLibrary(FakeLibrary):
+    """Answers every request after a wait, and remembers how many it was answering at once."""
+
+    def __init__(self, wait: float = 0.02) -> None:
+        super().__init__()
+        self.wait = wait
+        self.answering = 0
+        self.peak = 0
+
+    @asynccontextmanager
+    async def request(self, method: str, url: str, **kwargs: Any):
+        self.answering += 1
+        self.peak = max(self.peak, self.answering)
+        try:
+            await asyncio.sleep(self.wait)
+            yield self._answer(method, url, kwargs)
+        finally:
+            self.answering -= 1
+
+
+async def test_reads_the_account_in_one_wait_not_three() -> None:
+    """The loans, the holds and the fees are independent: one wait for all three, not a wait for each."""
+    library = WaitingLibrary()
+    account = await client(library).account()
+
+    assert len(account.loans) == 3
+    assert len(account.holds) == 3
+    assert account.fines_cents == 250
+    assert library.peak == 3

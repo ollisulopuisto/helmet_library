@@ -2,10 +2,13 @@
 
 from datetime import date
 
+import pytest
+from bs4 import BeautifulSoup
+
 from custom_components.helmet import parser
 from custom_components.helmet.parser import HoldStatus
 
-from . import fixture
+from . import count_strong_reads, fixture
 
 
 def test_login_form_fills_hidden_fields_and_picks_helmet() -> None:
@@ -208,3 +211,15 @@ def test_hold_without_shelf_number_has_none() -> None:
 
     assert hold.status is HoldStatus.AVAILABLE
     assert hold.pickup_number is None
+
+
+def test_loans_read_each_bold_label_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Reading a row's bold labels is work per row: the parser must walk them once, not once per field."""
+    page = fixture("loans.html")
+    labels = len(BeautifulSoup(page, "html.parser").select("tr.myresearch-row strong"))
+    assert labels > 0
+
+    reads = count_strong_reads(monkeypatch)
+    parser.parse_loans(page)
+
+    assert reads() <= labels
